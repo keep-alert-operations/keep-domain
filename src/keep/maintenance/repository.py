@@ -11,6 +11,7 @@ from keep.ingestion.native import canonical
 from keep.shared.capacity import budget
 from keep.shared.errors import AppError
 from keep.serialization import wire
+from keep.shared.via import insert_with_via
 
 from .temporal import (
     Boundary,
@@ -388,9 +389,22 @@ def persist(
         # Coverage proof remains durable; timer/control fan-out is deferred.
     row = get_window(conn, tenant, window, include_deleted=True)
     snapshot = public(row, now)
+    # An approved assistant item marks the revision it writes (REV-79).
     conn.execute(
-        "INSERT INTO maintenance_revisions(tenant_id,window_id,revision,snapshot,action,recorded_at,actor_id,actor_label) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-        (tenant, window, rev, Jsonb(snapshot), action, now, actor["id"], actor["display_name"]),
+        *insert_with_via(
+            "maintenance_revisions",
+            (
+                "tenant_id",
+                "window_id",
+                "revision",
+                "snapshot",
+                "action",
+                "recorded_at",
+                "actor_id",
+                "actor_label",
+            ),
+            (tenant, window, rev, Jsonb(snapshot), action, now, actor["id"], actor["display_name"]),
+        )
     )
     envelope = canonical(
         wire(

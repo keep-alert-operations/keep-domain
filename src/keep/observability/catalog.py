@@ -244,6 +244,34 @@ register(
     outcome="failure",
 )
 
+# The Keep assistant (REV-79, assistant 12), written by the Product API. Only
+# identifiers, counts, outcomes and durations: never message or model text, tool
+# arguments or results, CEL, names, or the model endpoint and its key (observability 4).
+register(
+    "assistant_turn",
+    INFO,
+    "Assistant turn {turn_id} in chat {chat_id} ended: {outcome}",
+    "One record per assistant turn, when it ends. outcome is answered (a plain reply), "
+    "proposed (the reply holds a change proposal), cancelled (the user left) or failed, "
+    "with error.code assistant_model_unavailable, assistant_timeout, assistant_tool_limit "
+    "or assistant_failed. steps and tool_calls count the turn's steps and tool calls; "
+    "event.duration is the whole turn and model_seconds the time spent waiting for the "
+    "model. Repeated assistant_model_unavailable means the model endpoint refuses, times "
+    "out or answers malformed: check its address, key and CA. The rest of Keep is "
+    "unaffected.",
+    required=("chat_id", "turn_id", "outcome"),
+)
+register(
+    "assistant_approval",
+    INFO,
+    "Assistant proposal {proposal_id} approved: {outcome}",
+    "A user approved a change proposal and its items ran as that user's own commands. "
+    "outcome is applied, partial or not_applied; items_applied and items_not_applied "
+    "count the items by result and event.duration is the whole approval. Each item that "
+    "was not applied gives the user its own reason, such as a revision conflict.",
+    required=("proposal_id", "outcome", "items_applied", "items_not_applied"),
+)
+
 # Real user monitoring (observability 9): written by the Product API on behalf of the
 # browser, so they are shipped under service.name "browser".
 register(

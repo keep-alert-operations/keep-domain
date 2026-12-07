@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 from keep.alerts.dismissal import correlation_suppressed, dismissal_recorded
 from keep.observability import alert_fields, flow as alert_flow
 from keep.serialization import wire
+from keep.shared.via import current_via
 
 
 def insert_alert_identity(conn, current):
@@ -47,6 +48,12 @@ def publish(
     maintenance_input_recorded=False,
     activity_evidence=None,
 ):
+    # An approved assistant item marks the activity it writes (REV-79). The marker
+    # stays in alert_activity: the changed event and the projection snapshot are
+    # built without it.
+    marker = current_via()
+    if marker is not None:
+        activity_evidence = {**(activity_evidence or {}), **marker}
     tenant = after["tenant_id"]
     counters = conn.execute(
         "UPDATE tenant_work_state SET change_order=change_order+%s,projection_seq=projection_seq+1 WHERE tenant_id=%s RETURNING change_order,projection_seq,clock_timestamp() AS now",

@@ -77,6 +77,10 @@ FIELDS = {
         "fields",
         # A directory refresh root: a group's samAccountName, never a person's (REV-75).
         "root",
+        # The Keep assistant's chat, turn and change proposal (REV-79).
+        "chat_id",
+        "turn_id",
+        "proposal_id",
     ),
     **_fields("text", stack="error.stack_trace"),
     **_fields(
@@ -91,7 +95,11 @@ FIELDS = {
     **_keep("long", "projection_seq", "count", "attempt", "repeats", "member", "revision"),
     # A directory refresh's units of coverage, those published, and its failed roots.
     **_keep("long", "units", "published", "failed_roots"),
+    # An assistant turn's steps and tool calls, and an approval's items by result (REV-79).
+    **_keep("long", "steps", "tool_calls", "items_applied", "items_not_applied"),
     **_keep("double", "lead_seconds", "delay_seconds"),
+    # Time an assistant turn spent waiting for its model endpoint (REV-79).
+    **_keep("double", "model_seconds"),
     **_keep("boolean", "audit", "suppressed", "time_defaulted"),
 }
 

@@ -1,10 +1,12 @@
 import base64
+from dataclasses import dataclass
+import ipaddress
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from keep.shared.crypto import EnvelopeCipher
@@ -87,7 +89,34 @@ class Settings(BaseSettings):
     # incident form. Keep never calls it. Absent or unusable means ServiceNow tickets
     # are off; keep.incidents.tickets.parse_servicenow checks it.
     servicenow_url: str | None = None
+    # REV-79: the Keep assistant's model endpoint, read by the Product API alone. The
+    # address and key are secrets, never logged or shown. These settings never stop a
+    # process: absent, the assistant is off; unusable, it is off and
+    # assistant_settings_problem() names the setting (never its value) for the one
+    # start-up warning. The provider is checked there too, so it is a plain string.
+    assistant_provider: str | None = None
+    assistant_url: SecretStr | None = None
+    assistant_model: str | None = None
+    assistant_api_key: SecretStr | None = None
+    assistant_ca_file: Path | None = None
     worker_health_path: Path | None = None
+
+    @field_validator(
+        "assistant_provider",
+        "assistant_url",
+        "assistant_model",
+        "assistant_api_key",
+        "assistant_ca_file",
+        mode="before",
+    )
+    @classmethod
+    def blank_assistant_setting_is_unset(cls, value):
+        # An empty variable means not set; never raises (assistant 11).
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @model_validator(mode="after")
     def validate_settings(self):
@@ -196,3 +225,108 @@ class Settings(BaseSettings):
             {self.wrapping_key_id: base64.b64decode(self.wrapping_key.get_secret_value())},
             self.wrapping_key_id,
         )
+
+
+ASSISTANT_PROVIDERS = ("openai", "anthropic")
+_LOOPBACK_NAMES = {"localhost"}
+
+
+@dataclass(frozen=True)
+class AssistantEndpoint:
+    """The assistant's usable model endpoint (REV-79, assistant 11).
+
+    ``url`` and ``api_key`` are secrets: never log, return or show them. The
+    representation leaves them out.
+    """
+
+    provider: str
+    url: str
+    model: str
+    api_key: str | None
+    ca_file: Path | None
+
+    def __repr__(self):
+        return f"AssistantEndpoint(provider={self.provider!r}, model={self.model!r})"
+
+
+def _loopback(host):
+    if host.lower() in _LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _usable_url(value, development):
+    """https with a host and no user name, password or fragment; plain http only to a
+    loopback host in development. The same rule as the ticket counting address."""
+    if not value.isascii() or any(c.isspace() or not c.isprintable() for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    if not host or parts.username is not None or parts.password is not None or parts.fragment:
+        return False
+    if parts.scheme == "https":
+        return True
+    return development and parts.scheme == "http" and _loopback(host)
+
+
+def _assistant_values(settings):
+    def secret(value):
+        return value.get_secret_value() if value is not None else None
+
+    return (
+        settings.assistant_provider,
+        secret(settings.assistant_url),
+        settings.assistant_model,
+        secret(settings.assistant_api_key),
+        settings.assistant_ca_file,
+    )
+
+
+def assistant_settings_problem(settings):
+    """Why configured assistant settings leave the assistant off, or None.
+
+    None when the settings are usable, and when no ``KEEP_ASSISTANT_*`` setting is
+    given at all (the assistant is simply off). Otherwise one sentence for the
+    start-up warning that names the first unusable setting and never its value.
+    """
+    provider, url, model, key, ca_file = _assistant_values(settings)
+    if all(value is None for value in (provider, url, model, key, ca_file)):
+        return None
+    if provider is None:
+        return "KEEP_ASSISTANT_PROVIDER is not set; the assistant is off"
+    if provider.strip() not in ASSISTANT_PROVIDERS:
+        return "KEEP_ASSISTANT_PROVIDER must be openai or anthropic; the assistant is off"
+    if url is None:
+        return "KEEP_ASSISTANT_URL is not set; the assistant is off"
+    if not _usable_url(url.strip(), getattr(settings, "environment", None) == "development"):
+        return (
+            "KEEP_ASSISTANT_URL is not an https address with a host (http only to a loopback "
+            "host in development); the assistant is off"
+        )
+    if model is None:
+        return "KEEP_ASSISTANT_MODEL is not set; the assistant is off"
+    name = model.strip()
+    if len(name) > 256 or not name.isprintable():
+        return "KEEP_ASSISTANT_MODEL is not a usable model name; the assistant is off"
+    if key is not None and (
+        not key.isascii() or any(c.isspace() or not c.isprintable() for c in key)
+    ):
+        return "KEEP_ASSISTANT_API_KEY is not a usable key; the assistant is off"
+    if ca_file is not None and not ca_file.is_file():
+        return "KEEP_ASSISTANT_CA_FILE is not a readable file; the assistant is off"
+    return None
+
+
+def assistant_endpoint(settings):
+    """The usable endpoint, or None when the assistant is off (unset or unusable)."""
+    provider, url, model, key, ca_file = _assistant_values(settings)
+    if provider is None or assistant_settings_problem(settings) is not None:
+        return None
+    return AssistantEndpoint(provider.strip(), url.strip(), model.strip(), key, ca_file)

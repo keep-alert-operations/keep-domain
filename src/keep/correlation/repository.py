@@ -14,6 +14,7 @@ from keep.ingestion.native import canonical
 from keep.shared.capacity import budget
 from keep.shared.errors import AppError, unavailable
 from keep.serialization import wire
+from keep.shared.via import insert_with_via
 from .evidence import Boundary, Condition, EvidenceState, GroupKey, Rule, edit_rule, group_key
 from .models import NAME_PROFILE, grouping, name_key
 
@@ -353,22 +354,37 @@ def persist(conn, tenant, actor, now, body, programs, command_id, *, previous=No
         (tenant, current_order),
     )
     row = get_rule(conn, tenant, rule_id)
+    # An approved assistant item marks the revision it writes (REV-79).
     conn.execute(
-        """INSERT INTO correlation_rule_revisions(tenant_id,rule_id,revision,snapshot,action,reset_reason,changed_fields,command_id,recorded_at,actor_id,actor_label)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (
-            tenant,
-            rule_id,
-            revision,
-            Jsonb(public(row)),
-            "created" if previous is None else "updated",
-            reason,
-            Jsonb(changed),
-            command_id,
-            now,
-            actor["id"],
-            actor["display_name"],
-        ),
+        *insert_with_via(
+            "correlation_rule_revisions",
+            (
+                "tenant_id",
+                "rule_id",
+                "revision",
+                "snapshot",
+                "action",
+                "reset_reason",
+                "changed_fields",
+                "command_id",
+                "recorded_at",
+                "actor_id",
+                "actor_label",
+            ),
+            (
+                tenant,
+                rule_id,
+                revision,
+                Jsonb(public(row)),
+                "created" if previous is None else "updated",
+                reason,
+                Jsonb(changed),
+                command_id,
+                now,
+                actor["id"],
+                actor["display_name"],
+            ),
+        )
     )
     view = conn.execute(
         "UPDATE tenant_view_state SET resource_generation=resource_generation+1,view_generation=view_generation+1 WHERE tenant_id=%s RETURNING resource_generation",
@@ -468,15 +484,19 @@ def history_public(row, now):
             "recorded_at": row["recorded_at"],
             "definition": row["snapshot"],
             "activity": {
-                key: row[key]
-                for key in (
-                    "action",
-                    "reset_reason",
-                    "changed_fields",
-                    "command_id",
-                    "actor_id",
-                    "actor_label",
-                )
+                **{
+                    key: row[key]
+                    for key in (
+                        "action",
+                        "reset_reason",
+                        "changed_fields",
+                        "command_id",
+                        "actor_id",
+                        "actor_label",
+                    )
+                },
+                # "assistant" when an approved assistant item wrote it (REV-79).
+                "via": row.get("via"),
             }
             if activity
             else None,

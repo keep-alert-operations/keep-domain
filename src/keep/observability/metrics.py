@@ -41,6 +41,10 @@ ALLOWED_LABELS = frozenset(
         "api",
         "name",
         "version",
+        # The Keep assistant's model SDK (openai or anthropic) and its tool names, both
+        # closed sets defined in code (REV-79, observability 7).
+        "provider",
+        "tool",
     }
 )
 

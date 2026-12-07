@@ -19,6 +19,9 @@ CLASSES = (
     "live",
     "rum",
     "admin",
+    # The Keep assistant (REV-79): its time depends on the model endpoint, so it has no
+    # objective and every outcome is excluded (observability 8).
+    "assistant",
     "health",
     "unmatched",
 )
@@ -35,8 +38,20 @@ _SEARCH = {
     ("POST", "/api/tenants/{tenant_id}/presets/preview/groups"),
 }
 # Never counted in an availability indicator, whatever the status.
-_UNCOUNTED = {"health": "probe", "rum": "telemetry", "unmatched": "unmatched"}
+_UNCOUNTED = {
+    "health": "probe",
+    "rum": "telemetry",
+    "unmatched": "unmatched",
+    "assistant": "assistant",
+}
 _TIMEOUTS = {"request_timeout", "ingress_timeout"}
+# Every assistant route is under this template (REV-79, assistant 5).
+ASSISTANT = "/api/tenants/{tenant_id}/assistant"
+
+
+def uncounted(sli):
+    """Whether a class is left out of every availability and latency indicator."""
+    return sli in _UNCOUNTED
 
 
 def classify(method, route):
@@ -62,6 +77,8 @@ def classify(method, route):
         return "admin"
     if route == "/api/tenants/{tenant_id}/events":
         return "live"
+    if route == ASSISTANT or route.startswith(ASSISTANT + "/"):
+        return "assistant"
     if (method, route) in _SEARCH:
         return "search"
     if method in ("GET", "HEAD"):
