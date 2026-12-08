@@ -13,7 +13,7 @@ from keep.observability.context import bind
 from keep.observability.flow import Flow, active
 from keep.observability.logs import SERVICES, Repeats, log_event
 from keep.observability.metrics import LONG, counter, gauge, histogram
-from keep.observability.sli import classify, outcome
+from keep.observability.sli import classify, outcome, uncounted
 
 log = logging.getLogger("keep.http")
 
@@ -28,6 +28,8 @@ _IDENTIFIERS = {
     "window_id": "window_id",
     "preset_id": "preset_id",
     "dashboard_id": "dashboard_id",
+    "chat_id": "chat_id",
+    "proposal_id": "proposal_id",
 }
 
 REQUESTS = counter(
@@ -191,7 +193,7 @@ def finished(request, observed, status):
     sli = classify(method, route)
     result, reason = outcome(sli, status, code, closed=closed)
     override = getattr(state, "sli_outcome", None)
-    if override is not None and sli not in ("health", "rum", "unmatched"):
+    if override is not None and not uncounted(sli):
         result, reason = override
     SLI.labels(sli, result, reason).inc()
     if result == "good":

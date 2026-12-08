@@ -8,6 +8,7 @@ from keep.alerts.state import retained, pending, maintenance_adjust
 from keep.correlation.runtime import lock_contexts, release_alert, resolve_context
 from keep.shared.errors import AppError
 from keep.serialization import wire
+from keep.shared.via import current_via
 
 
 def get_incident(conn, tenant, incident_id, lock=False):
@@ -61,6 +62,10 @@ def update_tokens(conn, tenant, incident_id):
 
 
 def activity(conn, row, now, actor, kind, evidence, qualifying=True):
+    # An approved assistant item marks the activity it writes (REV-79).
+    marker = current_via()
+    if marker is not None:
+        evidence = {**evidence, **marker}
     recorded_now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
     conn.execute(
         "INSERT INTO incident_activity(tenant_id,incident_id,id,kind,recorded_at,actor_id,evidence) VALUES(%s,%s,%s,%s,%s,%s,%s)",

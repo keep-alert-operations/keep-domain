@@ -25,6 +25,37 @@ def is_image_upload(path):
     return len(parts) == 5 and parts[1:3] == ["api", "tenants"] and parts[4] == "dashboard-images"
 
 
+def is_assistant_approve(method, path):
+    """Approving an assistant proposal (REV-79):
+    POST /api/tenants/{tenant_id}/assistant/proposals/{proposal_id}/approve."""
+    parts = path.split("/")
+    return (
+        method == "POST"
+        and len(parts) == 8
+        and parts[1:3] == ["api", "tenants"]
+        and parts[4:6] == ["assistant", "proposals"]
+        and parts[7] == "approve"
+        and all(parts[3:])
+    )
+
+
+def request_seconds(method, path):
+    """The request's budget, until its response starts.
+
+    Ingestion 5 s, operator commands 100 s, approving an assistant proposal 60 s
+    (its items run one after another, REV-79), everything else 10 s. A streamed
+    response (``text/event-stream``) is bounded only until it starts; the stream
+    bounds itself after that, as the live events stream does.
+    """
+    if "/ingest/" in path:
+        return 5
+    if "/operators" in path and method != "GET":
+        return 100
+    if is_assistant_approve(method, path):
+        return 60
+    return 10
+
+
 def create_http_app(lifespan, *, product=False):
     def validate_path(request: Request):
         if request.url.path.startswith("/api/"):
@@ -138,13 +169,9 @@ def create_http_app(lifespan, *, product=False):
         try:
             with observe.bound(request):
                 try:
-                    seconds = (
-                        5
-                        if "/ingest/" in request.url.path
-                        else 100
-                        if "/operators" in request.url.path and request.method != "GET"
-                        else 10
-                    )
+                    seconds = request_seconds(request.method, request.url.path)
+                    # call_next returns once the response starts, so a stream is cut
+                    # by this budget only before its first byte.
                     with request_budget(seconds):
                         async with asyncio.timeout(seconds):
                             response = await handle(request, call_next)
