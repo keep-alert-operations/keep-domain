@@ -35,7 +35,8 @@ from ldap3.utils.log import (
 )
 
 CONNECT_TIMEOUT = 2.0
-RECEIVE_TIMEOUT = 2.0
+# Whole seconds: ldap3 packs this one as an integer except on Windows.
+RECEIVE_TIMEOUT = 2
 
 # Fixed reason codes, logged without the password. Rejections answer 401
 # ``authentication_rejected``; unavailability answers 503 ``sign_in_unavailable``.
@@ -82,7 +83,7 @@ class LDAPBindConfig:
     use_tls: bool = False
     ca_file: Path | None = None
     connect_timeout: float = CONNECT_TIMEOUT
-    receive_timeout: float = RECEIVE_TIMEOUT
+    receive_timeout: int = RECEIVE_TIMEOUT
 
     def __post_init__(self) -> None:
         if not isinstance(self.host, str) or not self.host.strip():

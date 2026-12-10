@@ -1,7 +1,8 @@
 """Password check for sign-in: one LDAP bind, the WhoAmI check and the return path.
 
 ldap3 is replaced by a fake connection that records what it was given, except in the
-log test, which lets ldap3 itself fail against a closed local port.
+log test, which lets ldap3 itself fail against a closed local port, and in the Linux
+socket test, which lets it talk to a local server.
 
 Requirements: REV-73; identity configuration 2-3, 5-6; plan A3, A9, A10, A20.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 import logging
 import socket
 import ssl
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -125,6 +127,37 @@ def test_bind_uses_the_configured_format_utf8_bytes_and_timeouts(fake_ldap):
     assert options["receive_timeout"] == 2.0 and options["auto_referrals"] is False
     # The connection no longer holds the encoded password after the check.
     assert connection.password is None
+
+
+def test_the_default_timeouts_open_a_real_connection_on_linux(monkeypatch):
+    """ldap3 packs the receive timeout as an integer everywhere but on Windows, so a
+    float ends every sign-in in struct.error there.
+
+    Requirements: REV-73; identity configuration 3.
+    """
+    monkeypatch.setattr("ldap3.strategy.base.system", lambda: "Linux")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(10)
+
+        def refuse_one_bind():
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                return
+            with client:
+                request = client.recv(4096)
+                if request:
+                    # BindResponse, invalidCredentials (49), for the request's message ID.
+                    client.sendall(bytes.fromhex("300c0201%02x61070a013104000400" % request[4]))
+                    client.recv(4096)
+
+        server = threading.Thread(target=refuse_one_bind, daemon=True)
+        server.start()
+        port = listener.getsockname()[1]
+        with pytest.raises(SignInRejected) as refused:
+            check_password(config(host="127.0.0.1", port=port), "jdoe", "secret-Pass-1")
+        server.join(10)
+    assert refused.value.args == (login.REJECT_CREDENTIALS,)
 
 
 def test_tls_setting_validates_the_server_certificate(tmp_path):
