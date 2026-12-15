@@ -97,6 +97,9 @@ FIELDS = {
     **_keep("long", "units", "published", "failed_roots"),
     # An assistant turn's steps and tool calls, and an approval's items by result (REV-79).
     **_keep("long", "steps", "tool_calls", "items_applied", "items_not_applied"),
+    # An assistant review (REV-82): a listed problem's number, and the problems seen,
+    # entries the name check refused and items learned in one review.
+    **_keep("long", "problem_number", "problems", "refused", "learned"),
     **_keep("double", "lead_seconds", "delay_seconds"),
     # Time an assistant turn spent waiting for its model endpoint (REV-79).
     **_keep("double", "model_seconds"),

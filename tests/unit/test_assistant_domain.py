@@ -359,9 +359,33 @@ def test_assistant_log_events_carry_only_identifiers_counts_outcomes_and_duratio
         assert not known_field(name), name
 
 
+def test_assistant_learning_events_name_numbers_and_types_only():
+    """Requirements: REV-82; assistant 12; observability 4 and 5."""
+    assert CATALOG["assistant_review"].required == ("chat_id", "outcome")
+    assert CATALOG["assistant_problem"].required == ("problem_number", "outcome", "reason")
+    assert CATALOG["assistant_memory"].required == ("outcome",)
+    for name in ("problem_number", "problems", "refused", "learned", "count", "duration"):
+        assert known_field(name), name
+    for name in ("wrong", "needs_fixing", "example", "key", "value", "names"):
+        assert not known_field(name), name
+
+
 def test_assistant_metric_labels_are_allowed():
     """Requirements: REV-79; assistant 12; observability 7."""
-    assert {"outcome", "provider", "tool"} <= metrics.ALLOWED_LABELS
+    assert {"outcome", "provider", "tool", "state", "kind"} <= metrics.ALLOWED_LABELS
+
+
+def test_the_review_service_alone_starts_without_a_wrapping_key(monkeypatch):
+    """Requirements: REV-82; worker scope 7."""
+    for name in ("KEEP_WRAPPING_KEY", "KEEP_WRAPPING_KEYRING", "KEEP_ROLE"):
+        monkeypatch.delenv(name, raising=False)
+    plain = {"database_url": "unused", "deployment_epoch": "test"}
+    assert Settings(role="assistant-review", **plain).wrapping_key is None
+    for role in ("product-api", "correlation"):
+        with pytest.raises(ValueError, match="wrapping key"):
+            Settings(role=role, **plain)
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        Settings(role="assistant-review", deployment_epoch="test")
 
 
 SECRET_URL = "https://key-in-path.models.internal:8443/v1?token=s3cret-url"
