@@ -12,6 +12,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from keep.shared.crypto import EnvelopeCipher
 
 
+ASSISTANT_REVIEW_ROLE = "assistant-review"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KEEP_", extra="forbid")
     environment: Literal["development", "staging", "production"] = "development"
@@ -89,11 +92,12 @@ class Settings(BaseSettings):
     # incident form. Keep never calls it. Absent or unusable means ServiceNow tickets
     # are off; keep.incidents.tickets.parse_servicenow checks it.
     servicenow_url: str | None = None
-    # REV-79: the Keep assistant's model endpoint, read by the Product API alone. The
-    # address and key are secrets, never logged or shown. These settings never stop a
-    # process: absent, the assistant is off; unusable, it is off and
-    # assistant_settings_problem() names the setting (never its value) for the one
-    # start-up warning. The provider is checked there too, so it is a plain string.
+    # REV-79: the Keep assistant's model endpoint, read by the Product API and the
+    # assistant's review service (REV-82), and by no other workload. The address and key
+    # are secrets, never logged or shown. These settings never stop a process: absent,
+    # the assistant is off; unusable, it is off and assistant_settings_problem() names
+    # the setting (never its value) for the one start-up warning. The provider is
+    # checked there too, so it is a plain string.
     assistant_provider: str | None = None
     assistant_url: SecretStr | None = None
     assistant_model: str | None = None
@@ -157,7 +161,10 @@ class Settings(BaseSettings):
             raise ValueError("The browser origin must use HTTPS")
         if not 1 <= self.pool_size <= 32:
             raise ValueError("A bounded pool allocation is required")
-        if not ingress and bool(self.wrapping_key) == bool(self.wrapping_keyring):
+        # The assistant's review service (REV-82) reads nothing encrypted, so it gets no
+        # wrapping key (worker scope 7).
+        keyless = ingress or self.role == ASSISTANT_REVIEW_ROLE
+        if not keyless and bool(self.wrapping_key) == bool(self.wrapping_keyring):
             raise ValueError("Supply exactly one wrapping key or mounted wrapping keyring")
         if (
             self.wrapping_key

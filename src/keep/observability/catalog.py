@@ -271,6 +271,42 @@ register(
     "was not applied gives the user its own reason, such as a revision conflict.",
     required=("proposal_id", "outcome", "items_applied", "items_not_applied"),
 )
+# What the assistant learns and gets wrong (REV-82, assistant 12). Never a problem's
+# text, anything remembered about a user, or a key of it (observability 4).
+register(
+    "assistant_review",
+    INFO,
+    "Assistant review of chat {chat_id}: {outcome}",
+    "The review service finished with one chat. outcome is reviewed, failed (it will be "
+    "tried again), given_up (three failed tries; the next chat goes on) or lost (another "
+    "copy took the chat over; nothing was stored). error.code names a failure: "
+    "assistant_model_unavailable means the model endpoint refuses or times out, and "
+    "malformed_answer that its answer could not be used. problems, refused and learned "
+    "count the problems seen, the entries the name check dropped and the items learned; "
+    "event.duration is the whole review.",
+    required=("chat_id", "outcome"),
+)
+register(
+    "assistant_problem",
+    INFO,
+    "Assistant problem {problem_number}: {outcome}",
+    "A problem of the assistant showed in a chat, or its status changed. outcome is new "
+    "(a new entry) or seen (a listed one), once per message in which it showed, or "
+    "came_back, fixed, dismissed or reopened for a status change. reason is the problem's "
+    "type. Count new and seen over time for the trend. The text stays in Keep, under "
+    "Administration, Assistant.",
+    required=("problem_number", "outcome", "reason"),
+)
+register(
+    "assistant_memory",
+    INFO,
+    "Assistant memory: {outcome}",
+    "What the assistant knows about a user changed. outcome is remembered, changed, "
+    "forgotten, undone or cleared when the user asked for it, and learned or expired "
+    "when the review service did it. reason is the area: words, usual or style; "
+    "cleared has none. count is given when one record stands for several items.",
+    required=("outcome",),
+)
 
 # Real user monitoring (observability 9): written by the Product API on behalf of the
 # browser, so they are shipped under service.name "browser".
