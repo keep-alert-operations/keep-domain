@@ -10,7 +10,7 @@ import pytest
 from keep.cel import compile_expression
 from keep.cel.compiler import epoch_us
 from keep.search import index_mapping
-from keep.search.counts import CountReader, CountState
+from keep.search.counts import CountQuery, CountReader, CountState
 
 pytestmark = pytest.mark.compatibility
 
@@ -124,3 +124,72 @@ def test_real_count_batch_native_parity_and_post_pit_insert(real_search):
         {"all": queries["all"]}, tenant, evaluated_at=now, before=state, revalidate=lambda: state
     )
     assert fresh.counts == {"all": 3}
+
+
+def test_real_name_breakdown_counts_each_names_own_alerts(real_search):
+    """Requirements: REV-79; assistant 3 (Q1: search with CEL, at most 20 rows to the model).
+
+    Real Elasticsearch: each name's counts, statuses and times are of its own alerts only.
+    """
+    client, index = real_search
+    now = datetime(2026, 12, 17, 22, tzinfo=UTC)
+    tenant, owner = str(uuid4()), str(uuid4())
+
+    def alert(name, node, severity, minutes, assignee=None):
+        return {
+            "id": str(uuid4()),
+            "tenant_id": tenant,
+            "deleted": False,
+            "suppressed": False,
+            "status": "firing",
+            "name": name,
+            "node_name": node,
+            "application": "payments" if name == "Replica lag" else "smoke-check",
+            "severity": severity,
+            "last_received_at": epoch_us(now - timedelta(minutes=minutes)),
+            **({"assignee_id": assignee} if assignee else {}),
+        }
+
+    documents = [
+        *(alert("Replica lag", "pay-db-1", "critical", n) for n in range(3)),
+        alert("Replica lag", "pay-db-2", "critical", 40, owner),
+        *(alert("Synthetic probe", "demo-node-02", "warning", n) for n in range(2)),
+        {**alert("Disk full", "pay-db-1", "major", 5), "name": None},
+    ]
+    operations = []
+    for document in documents:
+        operations.extend([{"index": {"_index": index, "_id": document["id"]}}, document])
+    assert client.bulk(operations=operations, refresh="wait_for")["errors"] is False
+    state = CountState("count-test", 5, 5, 0, now.isoformat(), 0, False, "none")
+
+    batch = CountReader(client, index).read(
+        {"all": CountQuery(compile_expression("true"), names=True)},
+        tenant,
+        evaluated_at=now,
+        before=state,
+        revalidate=lambda: state,
+    )
+
+    breakdown = batch.names["all"]
+    assert (batch.counts["all"], breakdown.other) == (7, 1)
+    replica, probe = breakdown.names
+    assert (replica.name, replica.count, probe.name, probe.count) == (
+        "Replica lag",
+        4,
+        "Synthetic probe",
+        2,
+    )
+    assert replica.values == {
+        "severity": {"critical": 4},
+        "node_name": {"pay-db-1": 3, "pay-db-2": 1},
+        "application": {"payments": 4},
+        "assignee_id": {owner: 1},
+    }
+    assert (replica.other, replica.statuses) == (
+        {"assignee_id": 3},
+        {"firing": 3, "acknowledged": 1},
+    )
+    assert (replica.oldest, replica.newest) == (
+        (now - timedelta(minutes=40)).isoformat(),
+        now.isoformat(),
+    )
