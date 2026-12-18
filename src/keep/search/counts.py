@@ -7,15 +7,22 @@ from typing import Callable
 from uuid import uuid4
 
 from keep.cel import CompiledExpression
+from keep.cel.catalog import FIELDS
 from keep.cel.compiler import PROFILE, epoch_us
 from keep.shared.errors import AppError, unavailable
 from .projection import assert_complete
+from .reader import _status_predicates
 from .text import query_tokens
 
 
 # An incident count panel counts at most this many distinct incidents; more is
 # reported unavailable rather than as a partial number (REV-69).
 MAX_INCIDENTS = 10_000
+# A name breakdown lists the most frequent alert names and, for each, the most frequent
+# values of these fields; what it doesn't list it counts (REV-79). Each shard returns up
+# to BREAKDOWN_SHARD_SIZE terms, so that the lists are exact unless a shard holds more.
+BREAKDOWN_NAMES, BREAKDOWN_VALUES, BREAKDOWN_SHARD_SIZE = 8, 5, 1000
+BREAKDOWN_FIELDS = ("severity", "node_name", "application", "assignee_id")
 
 
 @dataclass(frozen=True)
@@ -25,6 +32,30 @@ class CountQuery:
     include_suppressed: bool = False
     # Also report how many matching alerts each active incident owns (REV-69).
     incidents: bool = False
+    # Also break the matches down by alert name (REV-79).
+    names: bool = False
+
+
+@dataclass(frozen=True)
+class NameCount:
+    """One alert name among a count's matches, with the counts of its own alerts only."""
+
+    name: str
+    count: int
+    # Field -> its most frequent values among this name's alerts -> their count.
+    values: dict[str, dict[str, int]]
+    # Field -> this name's alerts with an unlisted value or none.
+    other: dict[str, int]
+    statuses: dict[str, int]
+    oldest: str | None
+    newest: str | None
+
+
+@dataclass(frozen=True)
+class NameBreakdown:
+    names: list[NameCount]
+    # Matches with an unlisted name or none.
+    other: int
 
 
 @dataclass(frozen=True)
@@ -61,6 +92,80 @@ class CountBatch:
     # Per key of an ``incidents`` query: active incident ID -> its matching alerts, or
     # None when more than MAX_INCIDENTS incidents match (REV-69).
     incidents: dict[str, dict[str, int] | None] | None = None
+    # Per key of a ``names`` query: its name breakdown, or None when a shard's list may
+    # have missed terms, so the counts could be low (REV-79).
+    names: dict[str, NameBreakdown | None] | None = None
+
+
+def _breakdown_aggregation(evaluated_at: datetime) -> dict:
+    def terms(field, size):
+        return {"terms": {"field": field, "size": size, "shard_size": BREAKDOWN_SHARD_SIZE}}
+
+    per_name = {
+        field: terms(field, len(FIELDS[field].values) or BREAKDOWN_VALUES)
+        for field in BREAKDOWN_FIELDS
+    }
+    per_name["statuses"] = {"filters": {"filters": _status_predicates(evaluated_at)}}
+    per_name["oldest"] = {"min": {"field": "last_received_at"}}
+    per_name["newest"] = {"max": {"field": "last_received_at"}}
+    return {**terms("name", BREAKDOWN_NAMES), "aggs": per_name}
+
+
+def _listed(aggregation) -> dict[str, int] | None:
+    """The buckets of an exact terms aggregation, or None when they may be incomplete."""
+    buckets = aggregation.get("buckets") if isinstance(aggregation, dict) else None
+    if not isinstance(buckets, list) or aggregation.get("doc_count_error_upper_bound") != 0:
+        return None
+    listed = {}
+    for bucket in buckets:
+        key, count = bucket.get("key"), bucket.get("doc_count")
+        if not isinstance(key, str) or type(count) is not int or count < 1:
+            raise unavailable("name_breakdown_incomplete")
+        listed[key] = count
+    return listed
+
+
+def _time(value) -> str | None:
+    if value is None:
+        return None
+    return (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=round(value))).isoformat()
+
+
+def _names(result, total: int) -> NameBreakdown | None:
+    aggregation = result.get("aggregations", {}).get("names")
+    listed = _listed(aggregation)
+    if listed is None:
+        return None
+    names = []
+    for bucket in aggregation["buckets"]:
+        values, other = {}, {}
+        for field in BREAKDOWN_FIELDS:
+            found = _listed(bucket.get(field))
+            if found is None:
+                return None
+            values[field] = found
+            if rest := bucket["doc_count"] - sum(found.values()):
+                other[field] = rest
+        statuses = {}
+        for status, counted in (bucket.get("statuses", {}).get("buckets") or {}).items():
+            count = counted.get("doc_count") if isinstance(counted, dict) else None
+            if type(count) is not int or count < 0:
+                raise unavailable("name_breakdown_incomplete")
+            if count:
+                statuses[status] = count
+        oldest, newest = bucket.get("oldest", {}), bucket.get("newest", {})
+        names.append(
+            NameCount(
+                bucket["key"],
+                bucket["doc_count"],
+                values,
+                other,
+                statuses,
+                _time(oldest.get("value")),
+                _time(newest.get("value")),
+            )
+        )
+    return NameBreakdown(names, total - sum(listed.values()))
 
 
 def _owners(result) -> dict[str, int] | None:
@@ -131,6 +236,7 @@ class CountReader:
                     tuple(query_tokens(query.q)),
                     query.include_suppressed,
                     query.incidents,
+                    query.names,
                 )
                 if context not in unique:
                     unique[context] = query
@@ -138,6 +244,8 @@ class CountReader:
             totals = []
             # False for a query without incidents; None for too many incidents.
             owners: list[dict[str, int] | None | bool] = []
+            # False for a query without a name breakdown; None for an inexact one.
+            breakdowns: list[NameBreakdown | None | bool] = []
             changes = []
             if unique:
                 opened = client().open_point_in_time(
@@ -167,6 +275,8 @@ class CountReader:
                         [*tokens, {"range": {"dismissed_until": {"gt": epoch_us(evaluated_at)}}}]
                     )
                     aggs = {}
+                    if query.names:
+                        aggs["names"] = _breakdown_aggregation(evaluated_at)
                     if query.incidents:
                         # Every distinct owner, exactly: one more bucket than allowed
                         # reveals an overflow, and shard_size equal to size keeps each
@@ -199,7 +309,7 @@ class CountReader:
                                                 },
                                             }
                                         },
-                                    }
+                                    },
                                 },
                             },
                         ]
@@ -235,6 +345,7 @@ class CountReader:
                         raise unavailable("search_total_inexact")
                     totals.append(total["value"])
                     owners.append(_owners(result) if query.incidents else False)
+                    breakdowns.append(_names(result, total["value"]) if query.names else False)
                     at = (
                         result.get("aggregations", {})
                         .get("next_change", {})
@@ -264,11 +375,13 @@ class CountReader:
                 ).isoformat()
                 if changes
                 else None,
-                {
-                    key: owners[pos]
+                {key: owners[pos] for key, pos in positions.items() if owners[pos] is not False},
+                names={
+                    key: breakdowns[pos]
                     for key, pos in positions.items()
-                    if owners[pos] is not False
-                },
+                    if breakdowns[pos] is not False
+                }
+                or None,
             )
         except AppError:
             raise
