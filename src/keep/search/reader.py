@@ -31,6 +31,7 @@ GROUPABLE = (
     "node_name",
     "site",
     "name",
+    "environment",
     "assignee_id",
     "active_incident_id",
 )

@@ -206,7 +206,9 @@ def test_proof_omits_absent_object_and_tolerates_older_snapshots(v1):
     v2_row, _ = apply_source(None, item(v2(), "v2"))
     snapshot = _snapshot(v2_row)
     assert "object" not in snapshot
-    expected = {k: v2_row[k] for k in sorted(RULE_FIELDS - {"name", "object"})}
+    # Production (NULL) leaves environment out, like an absent name (REV-85).
+    assert "environment" not in snapshot
+    expected = {k: v2_row[k] for k in sorted(RULE_FIELDS - {"name", "object", "environment"})}
     expected["time_created"] = expected["time_created"].astimezone(UTC)
     assert canonical(snapshot) == canonical(wire(expected))
     # A row read before REV-77 (no object key at all) gives the same proof.

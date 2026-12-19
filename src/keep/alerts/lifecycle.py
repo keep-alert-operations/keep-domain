@@ -2,6 +2,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from keep.alerts.dismissal import apply_dismissal, clear_dismissal, dismissal_recorded, expire_dismissal
+from keep.cel.catalog import stored_environment
 from keep.ingestion.native import native_time
 from keep.operators.grafana import rule_url
 from keep.shared.errors import AppError
@@ -76,6 +77,8 @@ def apply_source(previous, item):
             "message": source["message"],
             # Part of the v2 identity, so later deliveries never change it (REV-54).
             "name": source.get("name"),
+            # Also part of the v2 identity; production is stored as NULL (REV-85).
+            "environment": stored_environment(source),
             "severity": severity,
             "status": status,
             "source_suppressed": source_suppressed,

@@ -118,6 +118,8 @@ ALERT_IDENTIFYING = (
     "object",
     "node_name",
     "name",
+    # v2 only; as sent, so a row's production (stored as NULL) is left out (REV-85).
+    "environment",
     "site",
     "severity",
     "status",

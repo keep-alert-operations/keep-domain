@@ -271,9 +271,13 @@ def compile_catalog(snapshot, *, max_work, max_inputs, max_segments):
 def _snapshot(value):
     if value is None:
         return None
-    if not (RULE_FIELDS - {"object"}).issubset(value):
+    if not (RULE_FIELDS - {"object", "environment"}).issubset(value):
         raise MaintenanceProofError("maintenance_rule_snapshot_incomplete")
     snapshot = {key: value.get(key) for key in sorted(RULE_FIELDS)}
+    if snapshot["environment"] is None:
+        # Production is stored as NULL and v1 has none (REV-85); proof recorded
+        # before the field existed, and production proof, stay byte-identical.
+        del snapshot["environment"]
     if snapshot["name"] is None:
         # Implied by key_field (REV-54); proof recorded before names existed
         # stays byte-identical for continuity, replay digests and checkpoints.
