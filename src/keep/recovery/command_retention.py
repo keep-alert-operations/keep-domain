@@ -179,7 +179,12 @@ def expired(conn, receipt):
                 ),
                 (descriptor[column],),
             ).fetchone()
-            if not job or job["state"] != "final_protected" or not job["final_ack"]:
+            # A committed preset or dashboard delete (REV-87) is final without evidence.
+            final = job and (
+                job["state"] == "committed"
+                or (job["state"] == "final_protected" and job["final_ack"])
+            )
+            if not final:
                 return False
             completed = max(completed, job["updated_at"])
     now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
