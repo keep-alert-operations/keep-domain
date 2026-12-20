@@ -21,10 +21,16 @@ def present_alert(alert):
     result = {key: value for key, value in alert.items() if key not in LEGACY_ACK_FIELDS}
     result["display_status"] = display_status(alert)
     if "key_field" in alert:
-        from keep.cel.catalog import alert_name, alert_provider  # keep.cel imports this module
+        from keep.cel.catalog import (  # keep.cel imports this module
+            alert_environment,
+            alert_name,
+            alert_provider,
+        )
 
         # Stored and replayed rows hold only a supplied name (REV-54).
         result["name"] = alert_name(alert)
+        # Rows store production as NULL; v1 has none (REV-85).
+        result["environment"] = alert_environment(alert)
         # Rows from before REV-55 hold no provider; v1 reads as api.
         result["provider"] = alert_provider(alert)
         result.setdefault("alert_rule_url", None)

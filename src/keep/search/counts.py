@@ -22,7 +22,7 @@ MAX_INCIDENTS = 10_000
 # values of these fields; what it doesn't list it counts (REV-79). Each shard returns up
 # to BREAKDOWN_SHARD_SIZE terms, so that the lists are exact unless a shard holds more.
 BREAKDOWN_NAMES, BREAKDOWN_VALUES, BREAKDOWN_SHARD_SIZE = 8, 5, 1000
-BREAKDOWN_FIELDS = ("severity", "node_name", "application", "assignee_id")
+BREAKDOWN_FIELDS = ("severity", "node_name", "application", "environment", "assignee_id")
 
 
 @dataclass(frozen=True)

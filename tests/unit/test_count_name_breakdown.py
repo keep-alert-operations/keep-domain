@@ -59,13 +59,14 @@ def terms(values, error=0):
     }
 
 
-def name(key, count, *, severity, nodes, owners, statuses, error=0):
+def name(key, count, *, severity, nodes, owners, statuses, error=0, environments=None):
     return {
         "key": key,
         "doc_count": count,
         "severity": terms(severity),
         "node_name": terms(nodes, error),
         "application": terms({"payments": count}),
+        "environment": terms(environments if environments is not None else {"production": count}),
         "assignee_id": terms(owners),
         "statuses": {"buckets": {key: {"doc_count": n} for key, n in statuses.items()}},
         "oldest": {"value": float(OLDEST)},
@@ -92,6 +93,7 @@ def test_a_count_breaks_its_matches_down_by_alert_name():
         nodes={"pay-db-1": 23, "pay-db-2": 20},
         owners={"owner-1": 2},
         statuses={"firing": 43, "acknowledged": 2, "resolved": 0},
+        environments={"production": 40, "stage": 5},
     )
     names = terms({}) | {"buckets": [replica], "sum_other_doc_count": 20}
     search = FakeSearch(65, names)
@@ -109,6 +111,8 @@ def test_a_count_breaks_its_matches_down_by_alert_name():
                         "severity": {"critical": 45},
                         "node_name": {"pay-db-1": 23, "pay-db-2": 20},
                         "application": {"payments": 45},
+                        # REV-85: each name counts its environments too.
+                        "environment": {"production": 40, "stage": 5},
                         "assignee_id": {"owner-1": 2},
                     },
                     {"node_name": 2, "assignee_id": 43},
@@ -121,6 +125,7 @@ def test_a_count_breaks_its_matches_down_by_alert_name():
         )
     }
     aggregation = search.bodies[0]["aggs"]["names"]
+    assert aggregation["aggs"]["environment"]["terms"]["size"] == 5
     assert aggregation["terms"] == {
         "field": "name",
         "size": BREAKDOWN_NAMES,

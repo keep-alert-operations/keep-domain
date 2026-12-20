@@ -25,7 +25,14 @@ from time import monotonic
 from typing import Any
 from uuid import UUID
 
-from .catalog import FIELDS, RULE_FIELDS, alert_name, alert_provider, storage_name
+from .catalog import (
+    FIELDS,
+    RULE_FIELDS,
+    alert_environment,
+    alert_name,
+    alert_provider,
+    storage_name,
+)
 from keep.alerts.dismissal import effective_suppressed
 from keep.alerts.presentation import display_status
 from keep.request_budget import remaining
@@ -656,6 +663,8 @@ class CompiledExpression:
                 if name == "suppressed" and "suppressed" in alert
                 else alert_name(alert)
                 if name == "name"
+                else alert_environment(alert)
+                if name == "environment"
                 else alert_provider(alert)
                 if name == "provider"
                 else alert.get(name, alert.get(storage_name(name)))

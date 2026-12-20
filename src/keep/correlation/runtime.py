@@ -13,7 +13,7 @@ from uuid import UUID, uuid4, uuid5
 from psycopg.types.json import Jsonb
 
 from keep.alerts.dismissal import correlation_suppressed, dismissal_recorded
-from keep.cel.catalog import CORRELATION_FIELDS as RULE_FIELDS, alert_name
+from keep.cel.catalog import CORRELATION_FIELDS as RULE_FIELDS, alert_environment, alert_name
 from keep.observability import alert_fields, flow as alert_flow
 from keep.shared.errors import AppError, unavailable
 from keep.shared.transactions import coordinator
@@ -198,9 +198,16 @@ def prepare_tenant(database, tenant, profile, *, maintenance_input=None, alert_i
 
 def _fields(row):
     # Older journal rows and maintenance proof have no stored name (REV-54), and
-    # none from before REV-77, nor proof of a row without one, has an object.
+    # none from before REV-77, nor proof of a row without one, has an object. Rows
+    # store production as NULL, and none from before REV-85 has an environment.
     result = {
-        key: alert_name(row) if key == "name" else row.get(key) if key == "object" else row[key]
+        key: alert_name(row)
+        if key == "name"
+        else alert_environment(row)
+        if key == "environment"
+        else row.get(key)
+        if key == "object"
+        else row[key]
         for key in RULE_FIELDS
     }
     for key, value in result.items():

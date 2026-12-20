@@ -152,7 +152,7 @@ def test_unregistered_events_and_fields_fail_under_test():
 
 
 def test_whole_alert_uses_only_its_own_names_and_native_limits():
-    """Requirements: REV-74; observability 3."""
+    """Requirements: REV-74, REV-85; observability 3."""
     stream = configured()
     alert_id = uuid4()
     submitted = {
@@ -160,6 +160,7 @@ def test_whole_alert_uses_only_its_own_names_and_native_limits():
         "component": "database",
         "node_name": "db-1",
         "name": "Disk full",
+        "environment": "stage",
         "site": "eu-1",
         "severity": "critical",
         "status": "firing",
@@ -183,6 +184,7 @@ def test_whole_alert_uses_only_its_own_names_and_native_limits():
         "component",
         "node_name",
         "name",
+        "environment",
         "site",
         "severity",
         "status",

@@ -14,6 +14,8 @@ SORTABLE = {
     "site",
     "operator",
     "name",
+    # REV-85; Global offers it nowhere, through the UI only, as for site.
+    "environment",
     "severity",
     "status",
     "time_created",
@@ -52,6 +54,7 @@ GROUPABLE = {
     "node_name",
     "site",
     "name",
+    "environment",
     "assignee_id",
     "active_incident_id",
 }

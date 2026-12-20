@@ -6,7 +6,13 @@ from hashlib import sha256
 import json
 
 from keep.alerts.v1_native import as_sent
-from keep.cel.catalog import INDEX_FIELDS as FIELDS, alert_name, alert_provider, storage_name
+from keep.cel.catalog import (
+    INDEX_FIELDS as FIELDS,
+    alert_environment,
+    alert_name,
+    alert_provider,
+    storage_name,
+)
 from keep.cel.compiler import PROFILE, epoch_us, timestamp
 from keep.shared.errors import AppError, unavailable
 from .text import TOKENIZER_PROFILE, max_query_token_bytes, source_tokens
@@ -20,6 +26,7 @@ SORTABLE = frozenset(
         "site",
         "operator",
         "name",
+        "environment",
         "severity",
         "status",
         "time_created",
@@ -122,6 +129,8 @@ def build_document(item: Projection) -> dict:
             if name == "name"
             else alert_provider(snapshot)
             if name == "provider"
+            else alert_environment(snapshot)
+            if name == "environment"
             else snapshot.get(
                 name, snapshot.get("timestamp") if name == "last_received_at" else None
             )

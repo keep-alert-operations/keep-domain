@@ -11,6 +11,11 @@ class Field:
     values: tuple[str, ...] = ()
 
 
+# The v2 environments (REV-85), as keep.ingestion.native accepts them; production
+# is the default and is stored as NULL.
+ENVIRONMENTS = ("production", "integration", "stage", "development", "test")
+DEFAULT_ENVIRONMENT = "production"
+
 FIELDS = {
     name: Field("string")
     for name in (
@@ -48,6 +53,9 @@ FIELDS.update(
         "provider": Field("enum", True, values=("api", "grafana")),
         "alert_rule_url": Field("string", True, 8192),
         "schema_version": Field("enum", values=("v1", "v2")),
+        # REV-85: where a v2 alert comes from; v1 has none. Rows store production
+        # as NULL, so read it through alert_environment().
+        "environment": Field("enum", True, values=ENVIRONMENTS),
         # v2 severities, then v1 severities as sent (REV-77); clear is the
         # first-seen v1 sentinel.
         "severity": Field(
@@ -90,6 +98,7 @@ RULE_FIELDS = frozenset(
         "runbook_url",
         "message",
         "name",
+        "environment",
         "severity",
         "status",
         "time_created",
@@ -118,6 +127,24 @@ def alert_name(alert: dict) -> str | None:
     if name is None and alert.get("schema_version") == "v2":
         return alert.get("key_field")
     return name
+
+
+def alert_environment(alert: dict) -> str | None:
+    """Environment (REV-85): the stored value, else production for a v2 alert.
+
+    Rows store production as NULL, and records and proof snapshots written before
+    environments existed have none, so all of them read as production. V1 has none.
+    """
+    environment = alert.get("environment")
+    if environment is None and alert.get("schema_version") == "v2":
+        return DEFAULT_ENVIRONMENT
+    return environment
+
+
+def stored_environment(source: dict) -> str | None:
+    """The column value for a v2 source payload: NULL for production (REV-85)."""
+    environment = source.get("environment")
+    return None if environment == DEFAULT_ENVIRONMENT else environment
 
 
 def alert_provider(alert: dict) -> str | None:
