@@ -248,11 +248,7 @@ class CountReader:
             breakdowns: list[NameBreakdown | None | bool] = []
             changes = []
             if unique:
-                opened = client().open_point_in_time(
-                    index=self.index,
-                    keep_alive="30s",
-                    allow_partial_search_results=False,
-                )
+                opened = client().open_point_in_time(index=self.index, keep_alive="30s")
                 if isinstance(opened.get("id"), str):
                     pits.add(opened["id"])
                 assert_complete(opened)

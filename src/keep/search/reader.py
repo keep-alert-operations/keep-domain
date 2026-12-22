@@ -290,9 +290,9 @@ class SearchReader:
         return snapshot
 
     def _new_snapshot(self, scope, before, now, digest, **extra) -> dict:
-        opened = self.client.open_point_in_time(
-            index=self.index, keep_alive="300s", allow_partial_search_results=False
-        )
+        # Older Elasticsearch 8 refuses allow_partial_search_results here. Its default is
+        # false, and every search on the snapshot still sends it.
+        opened = self.client.open_point_in_time(index=self.index, keep_alive="300s")
         assert_complete(opened)
         snapshot = {
             "pit": opened["id"],
@@ -407,9 +407,7 @@ class SearchReader:
                     )
             else:
                 expires = now + timedelta(minutes=5)
-                opened = self.client.open_point_in_time(
-                    index=self.index, keep_alive="300s", allow_partial_search_results=False
-                )
+                opened = self.client.open_point_in_time(index=self.index, keep_alive="300s")
                 assert_complete(opened)
                 current_pit = opened["id"]
                 after_open = self.state(scope.tenant_id)

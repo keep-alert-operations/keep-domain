@@ -243,6 +243,15 @@ def test_invalid_settings_print_a_reason_and_never_the_values(cycle, capsys):
     assert failed["keep"]["reason"] == worker.CONFIGURATION_INVALID
 
 
+def test_an_unusable_adapi_ca_file_is_a_configuration_failure(cycle, capsys, tmp_path):
+    """Requirements: REV-89 (ADAPI CA file); REV-75 (logs)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("KEEP_ADAPI_CA_FILE", str(tmp_path / "missing.pem"))
+        code, lines, database, _ = run(["--once"], capsys)
+    assert code == 1 and database.closed and cycle[0] == []
+    assert lines == [f"directory_refresh_failed reason={worker.CONFIGURATION_INVALID}"]
+
+
 def test_unexpected_errors_print_the_type_only(cycle, capsys, environment):
     """Requirements: REV-75 (logs); observability 4. Plan A8."""
 

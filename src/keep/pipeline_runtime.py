@@ -7,6 +7,7 @@ import signal
 from threading import Event
 from time import monotonic
 
+import keep.cel.compiler  # noqa: F401  (a bad compile limit stops the worker here, REV-89)
 from keep.alert_notifications import configure
 from keep.clock_health import ClockEvidenceCache, require_clock_health
 from keep.config import Settings

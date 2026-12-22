@@ -45,10 +45,17 @@ class Settings(BaseSettings):
     adapi_client_id: SecretStr | None = None
     adapi_lookup_batch: int = 50
     adapi_search_cache_ttl_seconds: int = 7200
+    # REV-89: an unusable file makes ADAPI unconfigured, never a failed startup.
+    adapi_ca_file: Path | None = None
     elasticsearch_url: str | None = None
     elasticsearch_index: str = "keep-development-alerts"
     elasticsearch_api_key: SecretStr | None = None
+    elasticsearch_username: str | None = None
+    elasticsearch_password: SecretStr | None = None
     elasticsearch_ca_file: Path | None = None
+    # REV-89: False accepts any server certificate, so whoever is on the network path
+    # can read the credentials and alert data. Prefer elasticsearch_ca_file.
+    elasticsearch_verify_certs: bool = True
     elasticsearch_client_cert: Path | None = None
     elasticsearch_client_key: Path | None = None
     redis_url: SecretStr | None = None
@@ -61,7 +68,10 @@ class Settings(BaseSettings):
     rum_enabled: bool = False
     clock_health_file: Path | None = None
     database_clock_health_file: Path | None = None
-    kafka_security_protocol: Literal["PLAINTEXT", "SSL", "SASL_SSL"] = "PLAINTEXT"
+    # REV-89: SASL_PLAINTEXT signs in without encryption, for a trusted network only.
+    kafka_security_protocol: Literal["PLAINTEXT", "SSL", "SASL_SSL", "SASL_PLAINTEXT"] = (
+        "PLAINTEXT"
+    )
     kafka_ca_file: Path | None = None
     kafka_client_cert: Path | None = None
     kafka_client_key: Path | None = None
@@ -179,6 +189,17 @@ class Settings(BaseSettings):
         ):
             if bool(certificate) != bool(key):
                 raise ValueError("Client certificate and key must be supplied together")
+        if bool(self.elasticsearch_username) != bool(self.elasticsearch_password):
+            raise ValueError("Elasticsearch username and password must be supplied together")
+        if self.elasticsearch_username and self.elasticsearch_api_key:
+            raise ValueError("Elasticsearch takes an API key or a username, not both")
+        if not self.elasticsearch_verify_certs and (
+            self.elasticsearch_ca_file or self.elasticsearch_client_cert
+        ):
+            # The client would ignore the CA file and silently leave out the certificate.
+            raise ValueError(
+                "Elasticsearch without certificate checks takes no CA file or client certificate"
+            )
         if self.elasticsearch_url:
             parsed = urlsplit(self.elasticsearch_url)
             if (
@@ -195,6 +216,7 @@ class Settings(BaseSettings):
             if parsed.scheme != "https" and (
                 self.environment != "development"
                 or self.elasticsearch_api_key
+                or self.elasticsearch_username
                 or self.elasticsearch_client_cert
                 or self.elasticsearch_ca_file
             ):
@@ -202,11 +224,15 @@ class Settings(BaseSettings):
                     "Elasticsearch credentials and nondevelopment bindings require HTTPS"
                 )
         sasl = (self.kafka_sasl_mechanism, self.kafka_sasl_username, self.kafka_sasl_password)
-        if self.kafka_security_protocol == "SASL_SSL":
+        if self.kafka_security_protocol in ("SASL_SSL", "SASL_PLAINTEXT"):
             if not all(sasl):
-                raise ValueError("SASL_SSL requires mechanism, username and password")
+                raise ValueError("Kafka SASL requires mechanism, username and password")
         elif any(sasl):
-            raise ValueError("SASL credentials require SASL_SSL")
+            raise ValueError("Kafka SASL credentials require SASL_SSL or SASL_PLAINTEXT")
+        if self.kafka_security_protocol == "SASL_PLAINTEXT" and (
+            self.kafka_client_cert or self.kafka_ca_file or self.kafka_key_password
+        ):
+            raise ValueError("SASL_PLAINTEXT is not encrypted and takes no certificates")
         if self.kafka_security_protocol == "PLAINTEXT" and (
             (self.kafka_bootstrap and self.environment != "development")
             or self.kafka_client_cert

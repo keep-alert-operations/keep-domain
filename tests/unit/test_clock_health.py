@@ -15,14 +15,15 @@ from keep.shared.errors import AppError
     "offset,age,synchronized,valid",
     [
         (0, 0, True, True),
-        (1, 60, True, True),
+        (1, 120, True, True),
         (1.001, 0, True, False),
-        (0, 61, True, False),
+        (0, 121, True, False),
         (0, -2, True, False),
         (0, 0, False, False),
     ],
 )
 def test_clock_evidence_thresholds(tmp_path, offset, age, synchronized, valid):
+    """Requirements: REV-89; Kafka alert pipeline 5 (clock-health contract)."""
     now = datetime.now(UTC)
     path = tmp_path / "clock.json"
     path.write_text(
@@ -178,9 +179,9 @@ def test_cached_evidence_still_expires_with_its_own_validity(tmp_path, reads):
     path.write_text(evidence(now))
     cache, _ = cached(recheck_seconds=3600)
     cache.require(path, now=now)
-    cache.require(path, now=now + timedelta(seconds=60))
+    cache.require(path, now=now + timedelta(seconds=120))
     with pytest.raises(AppError, match="clock_untrusted"):
-        cache.require(path, now=now + timedelta(seconds=60, microseconds=1))
+        cache.require(path, now=now + timedelta(seconds=120, microseconds=1))
     with pytest.raises(AppError, match="clock_untrusted"):
         cache.require(path, now=now - timedelta(seconds=1, microseconds=1))
     # Expiry is judged from the cached value; no file read was needed.
@@ -201,7 +202,7 @@ def test_cached_evidence_expires_with_the_real_clock(tmp_path, reads, monkeypatc
     path.write_text(evidence(measured))
     cache, _ = cached(recheck_seconds=3600)
     cache.require(path)
-    current[0] = measured + timedelta(seconds=61)
+    current[0] = measured + timedelta(seconds=121)
     with pytest.raises(AppError, match="clock_untrusted"):
         cache.require(path)
     assert len(reads) == 1

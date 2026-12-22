@@ -14,9 +14,11 @@ accepts by default; the local mock accepts repeated and comma-separated values.
 
 from __future__ import annotations
 
+import ssl
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Iterable, Iterator, Literal, Mapping, Sequence
 from urllib.parse import urlsplit
 
@@ -122,6 +124,9 @@ class ADAPIConfig:
     client_id: str = field(repr=False)
     lookup_batch: int = 50
     source: str = SOURCE
+    ca_file: Path | None = None
+    # What httpx verifies the server with: the CA file's context, or its own default.
+    verify: ssl.SSLContext | bool = field(init=False, repr=False, compare=False, default=True)
 
     def __post_init__(self) -> None:
         parsed = urlsplit(self.base_url)
@@ -138,16 +143,26 @@ class ADAPIConfig:
             raise ValueError("ADAPI ClientId is required")
         if not 1 <= self.lookup_batch <= 200 or not self.source:
             raise ValueError("invalid ADAPI lookup allocation")
+        if self.ca_file is not None:
+            try:
+                context = ssl.create_default_context(cafile=str(self.ca_file))
+            except OSError:  # missing, unreadable, or not a certificate (ssl.SSLError)
+                raise ValueError("The ADAPI CA file is missing or not a certificate") from None
+            object.__setattr__(self, "verify", context)
 
     @classmethod
     def from_settings(cls, settings: Any) -> ADAPIConfig:
-        """From ``KEEP_ADAPI_URL``, ``KEEP_ADAPI_CLIENT_ID``, ``KEEP_ADAPI_LOOKUP_BATCH``."""
+        """From ``KEEP_ADAPI_URL``, ``_CLIENT_ID``, ``_LOOKUP_BATCH`` and ``_CA_FILE``.
+
+        ValueError when the URL or ClientId is missing or the CA file is unusable.
+        """
         if not settings.adapi_url or settings.adapi_client_id is None:
             raise ValueError("ADAPI URL and ClientId are required")
         return cls(
             settings.adapi_url,
             settings.adapi_client_id.get_secret_value(),
             settings.adapi_lookup_batch,
+            ca_file=getattr(settings, "adapi_ca_file", None),
         )
 
 
@@ -175,6 +190,7 @@ class ADAPIClient:
             base_url=config.base_url.rstrip("/"),
             headers={"ClientId": config.client_id, "Accept": "application/json"},
             transport=transport,
+            verify=config.verify,
             follow_redirects=False,
             trust_env=False,
         )
