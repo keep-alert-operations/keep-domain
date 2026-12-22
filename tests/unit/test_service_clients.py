@@ -56,8 +56,10 @@ def settings(**values):
     ],
 )
 def test_unsafe_or_incomplete_service_authentication_is_rejected(values):
-    with pytest.raises(ValidationError):
+    """Requirements: REV-89. The startup error never shows a supplied value."""
+    with pytest.raises(ValidationError) as error:
         settings(**values)
+    assert "input_value" not in str(error.value)
 
 
 def test_tls_settings_preserve_verification_and_mask_secrets():

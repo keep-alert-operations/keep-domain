@@ -16,7 +16,8 @@ ASSISTANT_REVIEW_ROLE = "assistant-review"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="KEEP_", extra="forbid")
+    # REV-89: a startup error would otherwise print every supplied value, passwords too.
+    model_config = SettingsConfigDict(env_prefix="KEEP_", extra="forbid", hide_input_in_errors=True)
     environment: Literal["development", "staging", "production"] = "development"
     database_url: SecretStr | None = None
     wrapping_key: SecretStr | None = None
