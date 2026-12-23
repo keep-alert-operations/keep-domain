@@ -10,6 +10,9 @@ from time import monotonic
 from keep.shared.errors import unavailable
 
 MAX_EVIDENCE_BYTES = 4096
+# REV-89: Kubernetes took about 71 seconds to refresh the mounted file in the company's
+# cluster. The Kong plugin (keep-ingestion kong/keep-policy/clock.lua) uses the same bound.
+MAX_EVIDENCE_AGE_SECONDS = 120
 
 
 def require_clock_health(settings, *, now=None, cache=None):
@@ -42,8 +45,8 @@ class ClockEvidenceCache:
 
     Offset, ``synchronized`` and the size limit are validated before any
     evidence is reused, and age is evaluated on every call from the cached
-    ``measured_at``, so cached evidence is never accepted beyond its own 60
-    second validity. Missing, unreadable, oversized, malformed, unsynchronized or
+    ``measured_at``, so cached evidence is never accepted beyond
+    ``MAX_EVIDENCE_AGE_SECONDS``. Missing, unreadable, oversized, malformed, unsynchronized or
     out-of-bound-offset evidence is never cached and fails closed on that call.
     Stale, future-dated or naive-timestamp evidence may be cached and is
     rejected on every call; its replacement is seen like any other change, at
@@ -120,5 +123,5 @@ def _parse(raw):
 def _require_current(evidence, now):
     measured, _ = evidence
     age = ((now or datetime.now(UTC)) - measured).total_seconds()
-    if not -1 <= age <= 60:
+    if not -1 <= age <= MAX_EVIDENCE_AGE_SECONDS:
         raise ValueError()

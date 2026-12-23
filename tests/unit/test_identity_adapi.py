@@ -5,12 +5,19 @@ Requirements: REV-73; REV-76; identity configuration 2, 6-7; plan "ADAPI client"
 """
 
 import json
+import ssl
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from keep import request_budget
 from keep.identity.adapi import (
@@ -608,3 +615,106 @@ def test_config_validates_origin_and_reads_settings():
     )
     config = ADAPIConfig.from_settings(settings)
     assert config.lookup_batch == 25 and config.source == "adapi"
+
+
+@pytest.fixture
+def private_https(tmp_path):
+    """An HTTPS server on 127.0.0.1 whose certificate only the returned CA file vouches for."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    server_key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(UTC)
+
+    def certificate(name, public_key, *extensions):
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
+            .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test CA")]))
+            .public_key(public_key)
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1))
+        )
+        for extension, critical in extensions:
+            builder = builder.add_extension(extension, critical)
+        return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    usage = dict.fromkeys(
+        (
+            "digital_signature",
+            "content_commitment",
+            "key_encipherment",
+            "data_encipherment",
+            "key_agreement",
+            "encipher_only",
+            "decipher_only",
+        ),
+        False,
+    )
+    ca_file, server_file = tmp_path / "ca.pem", tmp_path / "server.pem"
+    ca_file.write_bytes(
+        certificate(
+            "Test CA",
+            key.public_key(),
+            (x509.BasicConstraints(ca=True, path_length=None), True),
+            (x509.KeyUsage(key_cert_sign=True, crl_sign=True, **usage), True),
+            (x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False),
+        )
+    )
+    server_file.write_bytes(
+        certificate(
+            "127.0.0.1",
+            server_key.public_key(),
+            (x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), False),
+            (x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), False),
+        )
+        + server_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'[{"sAMAccountName": "alice", "displayName": "Alice"}]'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(server_file)
+    # The handshake runs in the request's own thread, so a refused one stops nothing.
+    server.socket = context.wrap_socket(
+        server.socket, server_side=True, do_handshake_on_connect=False
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"https://127.0.0.1:{server.server_port}", ca_file
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+def test_a_company_ca_file_is_what_makes_a_private_certificate_trusted(private_https):
+    """Requirements: REV-89; system completion 21."""
+    url, ca_file = private_https
+    with ADAPIClient(ADAPIConfig(url, CLIENT_ID), call_cap=5) as client:
+        with pytest.raises(DirectoryUnavailable, match="directory_transport_failure"):
+            client.lookup_user_rows("alice")
+    with ADAPIClient(ADAPIConfig(url, CLIENT_ID, ca_file=ca_file), call_cap=5) as client:
+        assert [row["sAMAccountName"] for row in client.lookup_user_rows("alice")] == ["alice"]
+
+
+@pytest.mark.parametrize("content", [None, b"not a certificate"])
+def test_an_unusable_ca_file_is_a_configuration_error(tmp_path, content):
+    """Requirements: REV-89. Callers read ValueError as unusable directory settings."""
+    path = tmp_path / "ca.pem"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(ValueError, match="ADAPI CA file"):
+        ADAPIConfig("https://adapi.test", CLIENT_ID, ca_file=path)

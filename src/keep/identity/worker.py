@@ -357,9 +357,13 @@ def refresh(
             raise unavailable(SUPERADMIN_REQUIRED)
         if not settings.adapi_url or settings.adapi_client_id is None:
             raise unavailable(ADAPI_REQUIRED)
+        try:
+            config = ADAPIConfig.from_settings(settings)
+        except ValueError:  # an unusable CA file (REV-89)
+            raise unavailable(CONFIGURATION_INVALID) from None
         summary = run_cycle(
             database,
-            ADAPIConfig.from_settings(settings),
+            config,
             settings.superadmin_group,
             bootstrap_qualified=bootstrap_qualified,
             stop=stop,

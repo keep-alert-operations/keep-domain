@@ -12,7 +12,8 @@ immutable definition supports `evaluate(alert, evaluated_at)`,
 include_suppressed=False)`. Evaluation inputs are managed catalog dictionaries;
 timestamp values accept timezone-aware datetimes or the specified RFC3339 strings.
 The caller supplies a single PostgreSQL-captured snapshot instant. Compilation
-runs in a disposable spawned process under a one-second deadline and reports
+runs in a disposable spawned process under a deadline (`KEEP_CEL_COMPILE_TIMEOUT_SECONDS`,
+0.5–10; by default 1 second on Linux and 3 on Windows, REV-89) and reports
 unavailability on timeout/crash/dependency failure. It never converts unavailable
 evaluation into false. Only the lowered checked program is executed.
 
@@ -62,7 +63,7 @@ Two least-recently-used caches, each bounded by `KEEP_CEL_CACHE_ENTRIES`
 (default 4096, accepted 1–65536):
 
 - Checked data, per process: the compiler child's output for `(source, rule)`.
-  A miss starts a spawned compiler process under the one-second deadline. A hit
+  A miss starts a spawned compiler process under the compile deadline. A hit
   needs no process. Concurrent misses of one key share one compilation.
 - Reusable programs, per thread: `reuse=True` returns this thread's instance
   with its native handle already built. Handles are never shared between
@@ -130,9 +131,9 @@ A cold miss pays process start, module import and the compile itself. On a
 12-core Windows development machine an idle miss took 0.35–0.85 s (two runs:
 medians about 0.4 s and 0.6 s, maximum 0.84 s); process start and module
 import were most of that. With every core busy, 12 of 12 misses
-overran the one-second deadline. The design contract asks only for one-second
-compiler jobs in a replaceable worker process (alert history technical
-supplement, section 5). Whether and how to replace the per-miss process is an
+overran one second, which was the deadline on Windows too until REV-89. The design
+contract asks for bounded compiler jobs in a replaceable worker process (alert history
+technical supplement, section 5). Whether and how to replace the per-miss process is an
 open decision. See the design register entry "CEL cold
 compilation process" of 2026-10-21.
 

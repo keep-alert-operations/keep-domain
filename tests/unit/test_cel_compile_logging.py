@@ -1,6 +1,9 @@
 """Compiler availability diagnostics never include source or child error text."""
 
 import logging
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -28,7 +31,7 @@ def test_unavailable_logging_is_sanitized_and_preserves_public_error(monkeypatch
         def communicate(self, request=None, timeout=None):
             if request is None:
                 return b"", b""
-            assert timeout == compiler.COMPILE_TIMEOUT_SECONDS == 1
+            assert timeout == compiler.COMPILE_TIMEOUT_SECONDS
             if reason == "deadline":
                 raise compiler.subprocess.TimeoutExpired("compile", timeout)
             if reason == "worker_crashed":
@@ -59,3 +62,33 @@ def test_unavailable_logging_is_sanitized_and_preserves_public_error(monkeypatch
     assert "synthetic-private" not in caplog.text
     assert "forged-log-event" not in caplog.text
     assert records[0].exc_info is None
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, 1.0), ("0.5", 0.5), ("10", 10.0)])
+def test_compile_timeout_default_and_override(monkeypatch, value, expected):
+    """Requirements: REV-89; alert history technical 5."""
+    if value is None:
+        monkeypatch.delenv("KEEP_CEL_COMPILE_TIMEOUT_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("KEEP_CEL_COMPILE_TIMEOUT_SECONDS", value)
+    assert compiler._compile_timeout_seconds(1.0) == expected
+
+
+@pytest.mark.parametrize("value", ["0.4", "10.1", "-1", "nan", "inf", "slow", ""])
+def test_compile_timeout_rejects_unusable_values(monkeypatch, value):
+    """Requirements: REV-89; alert history technical 5."""
+    monkeypatch.setenv("KEEP_CEL_COMPILE_TIMEOUT_SECONDS", value)
+    with pytest.raises(ValueError, match="KEEP_CEL_COMPILE_TIMEOUT_SECONDS"):
+        compiler._compile_timeout_seconds(1.0)
+
+
+def test_an_unusable_compile_timeout_stops_a_worker_at_startup():
+    """Requirements: REV-89. Workers first compile inside a transaction, whose failures retry."""
+    result = subprocess.run(
+        [sys.executable, "-c", "import keep.pipeline_runtime"],
+        env={**os.environ, "KEEP_CEL_COMPILE_TIMEOUT_SECONDS": "15"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "KEEP_CEL_COMPILE_TIMEOUT_SECONDS must be a number from 0.5 to 10" in result.stderr

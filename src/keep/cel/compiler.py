@@ -1,7 +1,7 @@
 """Native CEL AST -> restricted typed IR -> guarded CEL and parameterized ES.
 
-Parsing and checked compilation run in a disposable process with a one-second
-wall-clock deadline. No parsed-only expression is ever evaluated. The process
+Parsing and checked compilation run in a disposable process with a wall-clock
+deadline (``COMPILE_TIMEOUT_SECONDS``). No parsed-only expression is ever evaluated. The process
 imports only this module, never the caller's entrypoint, so a worker whose own
 imports are slow cannot exhaust the deadline before compilation starts.
 """
@@ -43,7 +43,6 @@ MAX_SOURCE_BYTES = 16384
 MAX_AST_NODES = 256
 MAX_DEPTH = 32
 MAX_LIST_MEMBERS = 100
-COMPILE_TIMEOUT_SECONDS = 1.0
 BOOLEAN_OPERATORS = {"_&&_": "and", "_||_": "or", "!_": "not"}
 COMPARISON_OPERATORS = {
     "_==_": "eq",
@@ -61,6 +60,20 @@ NOW_FUNCTION = "now"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MAX_PENDING_COMPILES = 256
 log = logging.getLogger(__name__)
+
+
+def _compile_timeout_seconds(default: float) -> float:
+    try:
+        seconds = float(os.environ.get("KEEP_CEL_COMPILE_TIMEOUT_SECONDS", default))
+    except ValueError:
+        seconds = 0
+    if not 0.5 <= seconds <= 10:
+        raise ValueError("KEEP_CEL_COMPILE_TIMEOUT_SECONDS must be a number from 0.5 to 10")
+    return seconds
+
+
+# REV-89: starting a process is slower on Windows, which only development uses.
+COMPILE_TIMEOUT_SECONDS = _compile_timeout_seconds(3.0 if os.name == "nt" else 1.0)
 
 
 def _cache_entries() -> int:
@@ -907,7 +920,9 @@ def _compile_native(source: str, rule: bool):
             )
         except subprocess.TimeoutExpired as exc:
             reason, exit_code = "deadline", process.poll()
-            raise CELUnavailableError("CEL compiler exceeded one-second deadline") from exc
+            raise CELUnavailableError(
+                f"CEL compiler exceeded its {COMPILE_TIMEOUT_SECONDS:g}-second deadline"
+            ) from exc
         exit_code = process.returncode
         try:
             message = pickle.loads(output)
